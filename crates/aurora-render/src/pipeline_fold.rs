@@ -441,6 +441,12 @@ pub(super) struct Set {
 /// `read`: the scene's module, to make the set's fragment module from.
 fn compile(device: &wgpu::Device, sources: &[Source; SLOTS], read: Option<&naga::Module>, switches: Switches) -> Option<Set> {
     let constants = switches.constants();
+    // Metal's compiler failing (`XPC_ERROR_CONNECTION_INTERRUPTED`) is an
+    // internal error to wgpu, which `scoped_error` does not catch: the
+    // pipelines' own scopes count it (`make_pipeline_folded`). A set with
+    // one is refused like the others, or every frame drawn with it would
+    // be voided (black on M3 to M5 Macs).
+    let failed_before = super::pipelines_failed();
     let (made, error) = crate::gpu_alloc::scoped_error(device, || {
         // the fragment stages' module, for the set's constants and no
         // others; none: the generic module
@@ -456,6 +462,11 @@ fn compile(device: &wgpu::Device, sources: &[Source; SLOTS], read: Option<&naga:
     });
     if let Some(error) = error {
         log::warn!("pipeline fold: a folded pipeline was refused, the generic ones draw: {error}");
+        return None;
+    }
+    let failed = super::pipelines_failed() - failed_before;
+    if failed > 0 {
+        log::warn!("pipeline fold: {failed} folded pipeline(s) not compiled by the driver, the generic ones draw");
         return None;
     }
     let [sky, terrain, terrain_pbr, opaque, opaque_2s, mask, mask_2s, once, once_2s] = made;
